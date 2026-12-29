@@ -13,10 +13,43 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}
       TZ: ${SILO_TIMEZONE:-Asia/Yekaterinburg}
+      MINIO_AUDIT_WEBHOOK_ENABLE_OTEL: 'on'
+      MINIO_AUDIT_WEBHOOK_ENDPOINT_OTEL: 'http://otel-collector:8080/audit'
+      MINIO_AUDIT_WEBHOOK_QUEUE_DIR_OTEL: '/tmp/audit-queue'
+      MINIO_AUDIT_WEBHOOK_QUEUE_LIMIT_OTEL: '10000'
     volumes:
       - ./data:/data
+    logging:
+      driver: 'json-file'
+      options:
+        max-size: '10m'
+        max-file: '3'
+    depends_on:
+      - otel-collector
     healthcheck:
       test: ['CMD', 'silo', 'healthcheck', 'ready']
       interval: 15s
       timeout: 5s
       retries: 3
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    container_name: otel-collector
+    restart: unless-stopped
+    command: ['--config=/etc/otelcol-contrib/config.yaml']
+    environment:
+      CLICKHOUSE_ENDPOINT: ${CLICKHOUSE_ENDPOINT:?CLICKHOUSE_ENDPOINT is required}
+      CLICKHOUSE_DATABASE: ${CLICKHOUSE_DATABASE:-s3_logs}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?CLICKHOUSE_PASSWORD is required}
+      CLICKHOUSE_LOGS_TABLE: ${CLICKHOUSE_LOGS_TABLE:-silo_s3_audit}
+      CLICKHOUSE_LOGS_TTL: ${CLICKHOUSE_LOGS_TTL:-30d}
+    volumes:
+      - ./otel-config.yaml:/etc/otelcol-contrib/config.yaml:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - ./otel-state:/var/lib/otelcol/file_storage
+    logging:
+      driver: 'json-file'
+      options:
+        max-size: '5m'
+        max-file: '2'

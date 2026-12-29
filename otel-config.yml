@@ -1,0 +1,60 @@
+extensions:
+  file_storage:
+    directory: /var/lib/otelcol/file_storage
+
+receivers:
+  # 1. Детальный аудит S3-операций от SILO (Webhook)
+  httplogreceiver/silo_audit:
+    endpoint: 0.0.0.0:8080
+    operators:
+      - type: json_parser
+        parse_from: body
+        timestamp:
+          parse_from: attributes.time
+          layout: '%Y-%m-%dT%H:%M:%S.%fZ'
+
+  # 2. Системные логи контейнеров (ошибки запуска, рестарты)
+  filelog/docker:
+    include:
+      - /var/lib/docker/containers/*/*-json.log
+    start_at: end
+    storage: file_storage
+    operators:
+      - type: json_parser
+        timestamp:
+          parse_from: attributes.time
+          layout: '%Y-%m-%dT%H:%M:%S.%LZ'
+      - type: move
+        from: attributes.log
+        to: body
+
+processors:
+  batch:
+    timeout: 5s
+    send_batch_size: 1000
+  resource:
+    attributes:
+      - key: service.name
+        value: silo-s3
+        action: upsert
+
+exporters:
+  clickhouse:
+    endpoint: ${env:CLICKHOUSE_ENDPOINT}
+    database: ${env:CLICKHOUSE_DATABASE}
+    username: ${env:CLICKHOUSE_USER}
+    password: ${env:CLICKHOUSE_PASSWORD}
+    logs_table_name: ${env:CLICKHOUSE_LOGS_TABLE}
+    ttl: ${env:CLICKHOUSE_LOGS_TTL}
+    create_schema: true
+    sending_queue:
+      enabled: true
+      storage: file_storage
+
+service:
+  extensions: [file_storage]
+  pipelines:
+    logs:
+      receivers: [httplogreceiver/silo_audit, filelog/docker]
+      processors: [resource, batch]
+      exporters: [clickhouse]

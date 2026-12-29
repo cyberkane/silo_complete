@@ -1,4 +1,5 @@
 data/
+otel-state/
 .DS_Store
 .dockerignore
 .env
